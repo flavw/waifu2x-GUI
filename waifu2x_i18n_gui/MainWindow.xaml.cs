@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel; // CancelEventArgs
 using System.Diagnostics;
@@ -26,44 +26,16 @@ namespace waifu2x_ncnn_vulkan_gui
         {
             InitializeComponent();
             System.Environment.CurrentDirectory = System.AppDomain.CurrentDomain.BaseDirectory;
-            var dirInfo = new DirectoryInfo(App.directory);
-            var langlist = dirInfo.GetFiles("UILang.*.xaml");
-            string[] langcodelist = new string[langlist.Length];
-            for (int i = 0; i < langlist.Length; i++)
-            {
-                var fn_parts = langlist[i].ToString().Split('.');
-                langcodelist[i] = fn_parts[1];
-            }
-
-            foreach (var langcode in langcodelist)
-            {
-                MenuItem mi = new MenuItem();
-                mi.Tag = langcode;
-                mi.Header = langcode;
-                mi.Click += new RoutedEventHandler(MenuItem_Style_Click);
-                menuLang.Items.Add(mi);
-            }
-            foreach (MenuItem item in menuLang.Items)
-            {
-                if (item.Tag.ToString().Equals(CultureInfo.CurrentUICulture.Name))
-                {
-                    item.IsChecked = true;
-                }
-            }
             // Load settings from file
 
             if (Properties.Settings.Default.output_dir != "null")
             { txtDstPath.Text = Properties.Settings.Default.output_dir; }
-            txtOutExt.SelectedValue = Properties.Settings.Default.output_format;
-            txtOutQuality.Text = Properties.Settings.Default.output_quality.ToString();
+            editableQualityText = Math.Min(100, Math.Max(0, Properties.Settings.Default.output_quality))
+                .ToString(CultureInfo.InvariantCulture);
+            qualityPicker.Text = editableQualityText;
+            RestoreChoice(txtOutExt, Properties.Settings.Default.output_format, PngFormatTag);
+            UpdateQualitySelection(IsPngOutput);
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-                Properties.Settings.Default.gpu_id,
-                @"^\d+$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
-            {
-                txtGPU_ID.Text = Properties.Settings.Default.gpu_id;
-            }
 
             txtBlocksize.Text = Properties.Settings.Default.block_size;
             txtScale_ratio.Text = Properties.Settings.Default.scale_ratio;
@@ -73,51 +45,33 @@ namespace waifu2x_ncnn_vulkan_gui
             txtBlocksize.Text = Properties.Settings.Default.block_size;
             txtThread.Text = Properties.Settings.Default.thread;
 
-            //btnCUDA.IsChecked = true;
-            btnDenoise0.IsChecked = true;
-
-            if (Properties.Settings.Default.noise_level == "3")
-            { btnDenoise3.IsChecked = true; }
-            if (Properties.Settings.Default.noise_level == "2")
-            { btnDenoise2.IsChecked = true; }
-            if (Properties.Settings.Default.noise_level == "1")
-            { btnDenoise1.IsChecked = true; }
-            if (Properties.Settings.Default.noise_level == "0")
-            { btnDenoise0.IsChecked = true; }
-
-            btnModeScale.IsChecked = true;
-
-            if (Properties.Settings.Default.mode == "scale")
-            { btnModeScale.IsChecked = true; }
-            if (Properties.Settings.Default.mode == "noise_scale")
-            { btnModeNoiseScale.IsChecked = true; }
-            if (Properties.Settings.Default.mode == "noise")
-            { btnModeNoise.IsChecked = true; }
-            if (Properties.Settings.Default.mode == "auto_scale")
-            { btnModeAutoScale.IsChecked = true; }
-
             txtModel.SelectedValue = Properties.Settings.Default.model;
-
-            if (Properties.Settings.Default.mag_mode == "Scale_ratio_mode")
-            { btnScale_ratio.IsChecked = true; }
-            if (Properties.Settings.Default.mag_mode == "Width_mode")
-            { btnOutput_width.IsChecked = true; }
-            if (Properties.Settings.Default.mag_mode == "Height_mode")
-            { btnOutput_height.IsChecked = true; }
-            if (Properties.Settings.Default.mag_mode == "Width_height_mode")
-            { btnOutput_width_height.IsChecked = true; }
+            if (txtModel.SelectedIndex < 0)
+                txtModel.SelectedValue = "models-cunet";
+            RestoreChoice(denoisePicker, Properties.Settings.Default.noise_level, "0");
+            RestoreChoice(modePicker, Properties.Settings.Default.mode, "scale");
+            RestoreChoice(scalePicker, Properties.Settings.Default.mag_mode, "Scale_ratio_mode");
 
             checkTTAmode.IsChecked = Properties.Settings.Default.TTAmode;
             checkSoundBeep.IsChecked = Properties.Settings.Default.SoundBeep;
             checkStore_output_dir.IsChecked = Properties.Settings.Default.store_output_dir;
             checkOutput_no_overwirit.IsChecked = Properties.Settings.Default.output_no_overwirit;
-            checkPrecision_fp32.IsChecked = Properties.Settings.Default.Precision_fp32;
+            checkPrecision_fp32.IsEnabled = File.Exists(Path.Combine(App.EnginesDirectory,
+                "waifu2x-ncnn-vulkan", "waifu2x-ncnn-vulkan-fp32.exe"));
+            checkPrecision_fp32.IsChecked = checkPrecision_fp32.IsEnabled && Properties.Settings.Default.Precision_fp32;
+            if (!checkPrecision_fp32.IsEnabled)
+            {
+                checkPrecision_fp32.SetResourceReference(FrameworkElement.ToolTipProperty, "Prefs_Fp32Unavailable");
+                ToolTipService.SetShowOnDisabled(checkPrecision_fp32, true);
+            }
             checkAlphachannel_ImageMagick.IsChecked = Properties.Settings.Default.Alphachannel_ImageMagick;
             checkKeep_aspect_ratio.IsChecked = Properties.Settings.Default.Keep_aspect_ratio;
             txtScale_ratio.Text = Properties.Settings.Default.scale_ratio;
-
+            UpdateModelControls();
+            InitializeBatchUi();
+            InitializeLanguagePicker();
+            InitializeAppearance();
         }
-        System.Diagnostics.Stopwatch Stopwatch = new System.Diagnostics.Stopwatch();
         // public static StringBuilder param_src= new StringBuilder("");
         public static StringBuilder param_dst = new StringBuilder("");
         public static StringBuilder param_dst_suffix = new StringBuilder("");
@@ -136,14 +90,11 @@ namespace waifu2x_ncnn_vulkan_gui
         public static StringBuilder param_tta = new StringBuilder("");
         public static StringBuilder binary_path = new StringBuilder("");
         public static StringBuilder binary_type = new StringBuilder("");
-        public static String[] param_src;
         // public static int scale_ratio;
         public static float scale_ratio_public;
-        public static int FileCount = 0;
         public static int output_width_public = 0;
         public static int output_height_public = 0;
-        public DateTime starttimea;
-        public static bool Cancel = false;
+        private static volatile bool Cancel = false;
         public static bool Output_no_overwirit;
         public static bool Keep_aspect_ratio = false;
         public static bool Alphachannel_ImageMagick;
@@ -151,6 +102,12 @@ namespace waifu2x_ncnn_vulkan_gui
 
         void MainWindow_Closing(object sender, CancelEventArgs e)
         {
+            if (runningBatch)
+            {
+                RequestCancellation();
+                e.Cancel = true;
+                return;
+            }
 
             // Save settings
 
@@ -233,17 +190,9 @@ namespace waifu2x_ncnn_vulkan_gui
                 Properties.Settings.Default.Output_width_height = "1920x1080";
             }
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-            txtOutQuality.Text,
-                @"^\d+$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
-            {
-                Properties.Settings.Default.output_quality = int.Parse(txtOutQuality.Text);
-            }
-            else
-            {
-                Properties.Settings.Default.output_quality = 100;
-            }
+            int outputQuality;
+            if (TryParseOutputQuality(qualityLockedForPng ? editableQualityText : qualityPicker.Text, out outputQuality))
+                Properties.Settings.Default.output_quality = outputQuality;
 
             if (System.Text.RegularExpressions.Regex.IsMatch(
                 txtBlocksize.Text,
@@ -257,17 +206,8 @@ namespace waifu2x_ncnn_vulkan_gui
                 Properties.Settings.Default.block_size = "100";
             }
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-                txtGPU_ID.Text,
-                @"^\d+$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
-            {
-                Properties.Settings.Default.gpu_id = txtGPU_ID.Text;
-            }
-            else
-            {
-                Properties.Settings.Default.gpu_id = "Unspecified";
-            }
+            string gpuId = SelectedGpuId();
+            Properties.Settings.Default.gpu_id = Regex.IsMatch(gpuId, @"^\d+$") ? gpuId : "Unspecified";
 
             if (System.Text.RegularExpressions.Regex.IsMatch(
                 txtThread.Text,
@@ -281,62 +221,145 @@ namespace waifu2x_ncnn_vulkan_gui
                 Properties.Settings.Default.thread = "2";
             }
 
-            Properties.Settings.Default.Save();
+            SaveSettings();
+        }
 
-            Cancel = true;
+        private static void SaveSettings()
+        {
             try
             {
-                foreach (var process in Process.GetProcessesByName("waifu2x-ncnn-vulkan"))
-                {
-                    process.Kill();
-                }
+                Properties.Settings.Default.Save();
             }
-            catch { }
+            catch (System.Configuration.ConfigurationErrorsException ex)
+            {
+                Trace.TraceWarning("Could not save waifu2x-GUI settings: " + ex.Message);
+            }
         }
 
-        private void OnMenuHelpClick(object sender, RoutedEventArgs e)
+        private string UiPref(string name) => (string)FindResource("Prefs_" + name);
+
+        private bool languagePickerReady;
+        private bool themePickerReady;
+
+        private void InitializeAppearance()
         {
-            string msg =
-                "This is a multilingual graphical user-interface\n" +
-                "for the waifu2x-ncnn-vulkan commandline program.\n" +
-                "DO NOT rename any subdirectories inside waifu2x-ncnn-vulkan folder\n" +
-                "To make a translation, copy one of the bundled xaml file\n" +
-                "then edit the copy with a text editor.\n" +
-                "Whenever you see a language code like en-US, change it to\n" +
-                "the target language code like zh-TW, ja-JP.\n" +
-                "The filename needs to be changed too.\n" +
-                "Translators: @yoaan, @xperiazu21, @MartBlur,\n" +
-                "@martin-varela, @laikal, @flavw";
-            MessageBox.Show(msg);
+            RestoreChoice(themePicker, Properties.Settings.Default.ui_theme, "light");
+            SourceInitialized += (_, __) => ApplyTitleBarTheme();
+            App.Instance.ThemeChanged += OnAppThemeChanged;
+            Closed += (_, __) => App.Instance.ThemeChanged -= OnAppThemeChanged;
+            themePickerReady = true;
         }
 
-        private void OnMenuVersionClick(object sender, RoutedEventArgs e)
+        private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
         {
-            string msg =
-                "Multilingual GUI for waifu2x-ncnn-vulkan\n" +
-                "By f11894 and Flavw\n" +
-                "Version 2.1.1.2\n" +
-                "BuildDate: 2023/02/20\n" +
-                "License: MIT License";
-            MessageBox.Show(msg);
+            string theme = ChangedOption(e);
+            if (!themePickerReady || theme == null)
+                return;
+            Properties.Settings.Default.ui_theme = theme;
+            App.Instance.ApplyTheme();
+            SaveSettings();
         }
 
-        private void OnBtnSrc(object sender, RoutedEventArgs e)
+        private void OnAppThemeChanged(object sender, EventArgs e) => ApplyTitleBarTheme();
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        private void ApplyTitleBarTheme()
+        {
+            IntPtr window = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (window == IntPtr.Zero)
+                return;
+
+            const int immersiveDarkMode = 20;
+            const int legacyImmersiveDarkMode = 19;
+            const int captionColor = 35;
+            const int captionTextColor = 36;
+            int enabled = App.Instance.DarkThemeActive ? 1 : 0;
+            if (DwmSetWindowAttribute(window, immersiveDarkMode, ref enabled, sizeof(int)) != 0)
+                DwmSetWindowAttribute(window, legacyImmersiveDarkMode, ref enabled, sizeof(int));
+            // Windows 11 supports explicit caption colors even when the Windows theme differs.
+            int background = TitleBarColor("Canvas");
+            int foreground = TitleBarColor("Text");
+            DwmSetWindowAttribute(window, captionColor, ref background, sizeof(int));
+            DwmSetWindowAttribute(window, captionTextColor, ref foreground, sizeof(int));
+        }
+
+        private int TitleBarColor(string resource)
+        {
+            const int systemDefault = -1;
+            if (!(TryFindResource(resource) is System.Windows.Media.SolidColorBrush brush))
+                return systemDefault;
+
+            var color = brush.Color;
+            return color.R | (color.G << 8) | (color.B << 16);
+        }
+
+        private void InitializeLanguagePicker()
+        {
+            ApplyWindowLanguage();
+            App.Instance.LangChangedEvent += (_, __) => ApplyWindowLanguage();
+            foreach (CultureInfo language in App.Instance.AvailableLanguages)
+                languagePicker.Items.Add(new ComboBoxItem { Tag = language.Name, Content = language.NativeName });
+
+            RestoreChoice(languagePicker, Properties.Settings.Default.ui_language, App.AutomaticLanguage);
+            languagePickerReady = true;
+        }
+
+        private void ApplyWindowLanguage()
+        {
+            Language = System.Windows.Markup.XmlLanguage.GetLanguage(App.Instance.EffectiveLanguage);
+            var version = (System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                typeof(MainWindow).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+            aboutVersion.Text = string.Format(UiPref("Version"), version.InformationalVersion);
+        }
+
+        private void OnAboutRepositoryNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+        {
+            e.Handled = true;
+            try
+            {
+                Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch (Win32Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "GitHub", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+        {
+            string choice = ChangedOption(e);
+            if (!languagePickerReady || choice == null)
+                return;
+            App.Instance.SwitchLanguage(choice);
+            Properties.Settings.Default.ui_language = choice;
+            SaveSettings();
+        }
+
+        private void OnEngineVersions(object sender, RoutedEventArgs e)
+        {
+            string path = Path.Combine(App.EnginesDirectory, "versions.txt");
+            string versions;
+            try { versions = File.ReadAllText(path); }
+            catch (IOException) { versions = UiPref("MissingVersions"); }
+            catch (UnauthorizedAccessException) { versions = UiPref("MissingVersions"); }
+            MessageBox.Show(this, versions, UiPref("EngineVersions"));
+        }
+
+        private async void OnBtnSrc(object sender, RoutedEventArgs e)
         {
             OpenFileDialog fdlg = new OpenFileDialog();
             fdlg.Multiselect = true;
             fdlg.Filter = "Graphic Files(*.png;*.jpg;*jpeg;*.gif;*.bmp;*.tif;*.tiff;*.webp)|*.png;*.jpg;*jpeg;*.gif;*.bmp;*.tif;*.tiff;*.webp|All Files(*.*)|*.*";
             if (fdlg.ShowDialog() == true)
-            {
-                this.txtSrcPath.Text = string.Join("\n", fdlg.FileNames);
-                param_src = fdlg.FileNames;
-            }
+                await AddImages(fdlg.FileNames);
         }
 
         private void OnSrcClear(object sender, RoutedEventArgs e)
         {
-            this.txtSrcPath.Clear();
-            param_src = null;
+            images.Clear();
+            SetBatchStatus(null);
         }
 
         private void OnBtnDst(object sender, RoutedEventArgs e)
@@ -353,17 +376,6 @@ namespace waifu2x_ncnn_vulkan_gui
             this.txtDstPath.Clear();
         }
 
-        private void MenuItem_Style_Click(object sender, RoutedEventArgs e)
-        {
-            foreach (MenuItem item in menuLang.Items)
-            {
-                item.IsChecked = false;
-            }
-            MenuItem mi = (MenuItem)sender;
-            mi.IsChecked = true;
-            App.Instance.SwitchLanguage(mi.Tag.ToString());
-        }
-
         private void On_DragOver(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
@@ -378,14 +390,10 @@ namespace waifu2x_ncnn_vulkan_gui
             e.Handled = true;
         }
 
-        private void On_SrcDrop(object sender, DragEventArgs e)
+        private async void On_SrcDrop(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            {
-                string[] fn = (string[])e.Data.GetData(DataFormats.FileDrop);
-                this.txtSrcPath.Text = string.Join("\n", fn);
-                param_src = (string[])e.Data.GetData(DataFormats.FileDrop);
-            }
+                await AddImages((string[])e.Data.GetData(DataFormats.FileDrop));
         }
 
         private void On_DstDrop(object sender, DragEventArgs e)
@@ -397,256 +405,122 @@ namespace waifu2x_ncnn_vulkan_gui
             }
         }
 
-        private void OnSetModeChecked(object sender, RoutedEventArgs e)
+        private static void RestoreChoice(ComboBox picker, string saved, string fallback)
         {
-            gpDenoise.IsEnabled = true;
-            if (btnModeNoise.IsChecked == false)
-            {
-                gpScale.IsEnabled = true;
-                gpScale2.IsEnabled = true;
-            }
-
-            param_mode.Clear();
-            RadioButton optsrc = sender as RadioButton;
-            param_mode.Append(optsrc.Tag.ToString());
-            if (btnModeScale.IsChecked == true)
-            { gpDenoise.IsEnabled = false; }
-
-            if (btnModeNoise.IsChecked == true)
-            {
-                gpScale.IsEnabled = false;
-                gpScale2.IsEnabled = false;
-            }
+            picker.SelectedValue = saved;
+            if (picker.SelectedIndex < 0)
+                picker.SelectedValue = fallback;
         }
 
-        private void OnScaleModeChecked(object sender, RoutedEventArgs e)
+        private void OnModeChanged(object sender, SelectionChangedEventArgs e)
         {
-            param_mag_mode.Clear();
-            RadioButton optsrc = sender as RadioButton;
-            param_mag_mode.Append(optsrc.Tag.ToString());
-            txtOutput_width.IsEnabled = false;
-            txtOutput_height.IsEnabled = false;
-            txtOutput_width_height.IsEnabled = false;
-            txtScale_ratio.IsEnabled = false;
-            if (btnScale_ratio.IsChecked == true)
-            { txtScale_ratio.IsEnabled = true; }
-            if (btnOutput_width.IsChecked == true)
-            { txtOutput_width.IsEnabled = true; }
-            if (btnOutput_height.IsChecked == true)
-            { txtOutput_height.IsEnabled = true; }
-            if (btnOutput_width_height.IsChecked == true)
-            { txtOutput_width_height.IsEnabled = true; }
-        }
-        private void OnDenoiseChecked(object sender, RoutedEventArgs e)
-        {
-            param_denoise.Clear();
-            RadioButton optsrc = sender as RadioButton;
-            param_denoise.Append(optsrc.Tag.ToString());
+            var mode = ChangedOption(e);
+            if (mode == null)
+                return;
+            param_mode.Clear().Append(mode);
+            UpdateModelControls();
         }
 
-        /*private void OnDeviceChecked(object sender, RoutedEventArgs e)
+        private void OnScaleChanged(object sender, SelectionChangedEventArgs e)
         {
-            param_gpu_id.Clear();
-            RadioButton optsrc= sender as RadioButton;
-            param_gpu_id.Append(optsrc.Tag.ToString());
+            var scale = ChangedOption(e);
+            if (scale == null)
+                return;
+            param_mag_mode.Clear().Append(scale);
+            txtScale_ratio.Visibility = VisibleWhen(scale == "Scale_ratio_mode");
+            txtOutput_width.Visibility = VisibleWhen(scale == "Width_mode");
+            txtOutput_height.Visibility = VisibleWhen(scale == "Height_mode");
+            txtOutput_width_height.Visibility = VisibleWhen(scale == "Width_height_mode");
         }
-        */
+
+        private void OnDenoiseChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var level = ChangedOption(e);
+            if (level != null)
+                param_denoise.Clear().Append(level);
+        }
+
+        private static string ChangedOption(SelectionChangedEventArgs e)
+        {
+            // SelectedValue can still refer to the old item while WPF raises SelectionChanged.
+            var item = e.AddedItems.Count == 0 ? null : e.AddedItems[0] as ComboBoxItem;
+            return item?.Tag as string;
+        }
+
+        private static Visibility VisibleWhen(bool condition)
+        {
+            return condition ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         private void OnModelChecked(object sender, RoutedEventArgs e)
         {
-            ComboBoxItem optsrc = sender as ComboBoxItem;
+            string model = (string)((ComboBoxItem)sender).Tag;
             param_model.Clear();
-            if (optsrc.Tag.ToString() == "realesrgan-x4plus" || optsrc.Tag.ToString() == "realesrnet-x4plus" || optsrc.Tag.ToString() == "realesrgan-x4plus-anime" || optsrc.Tag.ToString() == "realesr-animevideov3")
-            {
-                param_model.Append("-n ");
-                param_model.Append(optsrc.Tag.ToString());
-                btnModeScale.IsChecked = true;
-                btnModeNoiseScale.IsEnabled = false;
-                btnModeNoise.IsEnabled = false;
-                btnModeAutoScale.IsEnabled = false;
-            }
-            else if (optsrc.Tag.ToString() == "models-DF2K" || optsrc.Tag.ToString() == "models-DF2K_JPEG")
-            {
-                param_model.Append("-m ");
-                param_model.Append(optsrc.Tag.ToString());
-                btnModeScale.IsChecked = true;
-                btnModeNoiseScale.IsEnabled = false;
-                btnModeNoise.IsEnabled = false;
-                btnModeAutoScale.IsEnabled = false;
-            }
-            else
-            {
-                param_model.Append("-m ");
-                param_model.Append(optsrc.Tag.ToString());
-                btnModeNoiseScale.IsEnabled = true;
-                btnModeNoise.IsEnabled = true;
-                btnModeAutoScale.IsEnabled = true;
-            }
-            if (optsrc.Tag.ToString() == "models-pro")
-            {
-                if (param_denoise.ToString() == "1" || param_denoise.ToString() == "2")
-                { btnDenoise0.IsChecked = true; }
-                btnDenoise1.IsEnabled = false;
-                btnDenoise2.IsEnabled = false;
-            }
-            else
-            {
-                btnDenoise1.IsEnabled = true;
-                btnDenoise2.IsEnabled = true;
-            }
+            param_model.Append(model.StartsWith("realesr", StringComparison.Ordinal) ? "-n " : "-m ");
+            param_model.Append(model);
+            UpdateModelControls(model);
+            if (gpuPicker != null && imageQueue.ItemsSource != null)
+                Dispatcher.BeginInvoke(new Action(RefreshGpuOptions));
         }
-        private async void OnAbort(object sender, RoutedEventArgs e)
+
+        private void UpdateModelControls(string model = null)
+        {
+            if (gpScale == null || denoiseLevel2 == null)
+                return;
+            model = model ?? (txtModel.SelectedValue as string ?? "");
+            bool canDenoise = !model.StartsWith("realesr", StringComparison.Ordinal) &&
+                              !model.StartsWith("models-DF2K", StringComparison.Ordinal);
+            bool denoiseOnly = model == "models-cunet";
+            string mode = param_mode.ToString();
+            if ((!canDenoise && mode != "scale") || (!denoiseOnly && mode == "noise"))
+            {
+                modePicker.SelectedValue = "scale";
+                mode = "scale";
+            }
+            modeNoise.Visibility = VisibleWhen(denoiseOnly);
+            modeNoiseScale.Visibility = modeAutoScale.Visibility = VisibleWhen(canDenoise);
+            gpMode.Visibility = VisibleWhen(canDenoise);
+            gpDenoise.Visibility = VisibleWhen(canDenoise && mode != null && mode != "scale");
+            gpScale.Visibility = VisibleWhen(mode != "noise");
+            bool pro = model == "models-pro";
+            string level = param_denoise.ToString();
+            if (pro && (level == "1" || level == "2"))
+                denoisePicker.SelectedValue = "0";
+            denoiseLevel1.Visibility = denoiseLevel2.Visibility = VisibleWhen(!pro);
+        }
+
+        private void OnAbort(object sender, RoutedEventArgs e)
+        {
+            RequestCancellation();
+        }
+
+        private void RequestCancellation()
         {
             Cancel = true;
-            this.btnRun.IsEnabled = true;
-            this.btnAbort.IsEnabled = false;
-            string[] process_array = new string[6] { "waifu2x-ncnn-vulkan", "waifu2x-ncnn-vulkan-fp32", "realcugan-ncnn-vulkan", "realesrgan-ncnn-vulkan", "realsr-ncnn-vulkan", "magick" };
+            btnAbort.IsEnabled = false;
+            SetBatchStatus("Stopping");
+        }
+
+        private bool run_waifu2x(string input_image, string output_final, string mag_mode_local, string mode_local)
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "waifu2x-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temp);
             try
             {
-                for (int i = 0; i < process_array.Length; i++)
-                {
-                    foreach (var process in Process.GetProcessesByName(process_array[i]))
-                    {
-                        process.Kill();
-                    }
-                }
-
+                using (var process = new Process())
+                    return RunUpscaler(process, Path.Combine(temp, "image"), input_image, output_final, mag_mode_local, mode_local);
             }
-            catch { }
-        }
-        public void tasks_waifu2x(int maxConcurrency, int FileCount, string mag_mode_local, string mode_local)
-        {
-            DateTime starttime = DateTime.Now;
-            starttimea = starttime;
-            string labelstring = FileCount.ToString();
-            pLabel.Dispatcher.Invoke(() => pLabel.Content = "0 / " + prgbar.Maximum, DispatcherPriority.Background);
-
-            using (SemaphoreSlim concurrencySemaphore = new SemaphoreSlim(maxConcurrency))
+            finally
             {
-                List<Task> tasks = new List<Task>();
-                Task file_t = Task.Factory.StartNew(() => { });
-                Task directory_t = Task.Factory.StartNew(() => { });
-                foreach (var input in param_src)
-                {
-                    if (File.Exists(input))
-                    {
-                        concurrencySemaphore.Wait();
-                        file_t = Task.Factory.StartNew(() =>
-                        {
-                            try
-                            {
-                                TimeSpan timespent;
-                                if (Cancel == false)
-                                {
-                                    string input_image = input;
-                                    string output_final = null;
-                                    if (param_dst.ToString().Trim() == "")
-                                    {
-                                        output_final = System.IO.Directory.GetParent(input_image) + "\\" + System.IO.Path.GetFileNameWithoutExtension(input_image) + param_dst_suffix + "." + param_outformat;
-                                    }
-                                    else
-                                    {
-                                        output_final = param_dst + "\\" + System.IO.Path.GetFileNameWithoutExtension(input_image) + param_dst_suffix + "." + param_outformat;
-                                    }
-                                    if (Output_no_overwirit == true)
-                                    {
-                                        if (File.Exists(output_final))
-                                        {
-                                            prgbar.Dispatcher.Invoke(() => prgbar.Value += 1, DispatcherPriority.Background);
-                                            timespent = DateTime.Now - starttime;
-                                            pLabel.Dispatcher.Invoke(() => pLabel.Content = prgbar.Value + " / " + labelstring + " - Time Left: " + new TimeSpan(0, 0, Convert.ToInt32(Math.Round(((timespent.TotalSeconds / prgbar.Value) * (Int32.Parse(labelstring) - prgbar.Value)), MidpointRounding.ToEven))).ToString(@"hh\:mm\:ss"), DispatcherPriority.Background);
-                                            return;
-                                        }
-                                    }
-                                    run_waifu2x(input_image, output_final, mag_mode_local, mode_local);
-                                    timespent = DateTime.Now - starttime;
-                                    if (Cancel == false)
-                                    {
-                                        prgbar.Dispatcher.Invoke(() => prgbar.Value += 1, DispatcherPriority.Background);
-                                        pLabel.Dispatcher.Invoke(() => pLabel.Content = prgbar.Value + " / " + labelstring + " - Time Left: " + new TimeSpan(0, 0, Convert.ToInt32(Math.Round(((timespent.TotalSeconds / prgbar.Value) * (Int32.Parse(labelstring) - prgbar.Value)), MidpointRounding.ToEven))).ToString(@"hh\:mm\:ss"), DispatcherPriority.Background);
-                                    }
-                                }
-                            }
-
-                            finally
-                            {
-                                concurrencySemaphore.Release();
-                            }
-                        });
-                    }
-                    if (Directory.Exists(input))
-                    {
-                        var reg = new Regex(@".+\.(jpe?g|png|bmp|gif|tiff?|webp)$", RegexOptions.IgnoreCase);
-                        var Directoryfiles = Directory.GetFiles((input), "*", SearchOption.AllDirectories).Where(f => reg.IsMatch(f)).ToArray();
-                        foreach (var Directoryimage in Directoryfiles)
-                        {
-                            string relative_path = System.IO.Path.GetDirectoryName(Directoryimage).Replace(input, "");
-                            string output_dir = null;
-                            concurrencySemaphore.Wait();
-                            directory_t = Task.Factory.StartNew(() =>
-                            {
-                                try
-                                {
-                                    TimeSpan timespent;
-                                    if (Cancel == false)
-                                    {
-                                        string input_image = Directoryimage;
-                                        string output_final = null;
-                                        if (param_dst.ToString().Trim() == "")
-                                        {
-                                            output_dir = input + param_dst_suffix + relative_path;
-                                        }
-                                        else
-                                        {
-                                            output_dir = param_dst + relative_path;
-                                        }
-                                        output_final = output_dir + "\\" + System.IO.Path.GetFileNameWithoutExtension(input_image) + "." + param_outformat;
-
-                                        if (Output_no_overwirit == true)
-                                        {
-                                            if (File.Exists(output_final))
-                                            {
-                                                prgbar.Dispatcher.Invoke(() => prgbar.Value += 1, DispatcherPriority.Background);
-                                                timespent = DateTime.Now - starttime;
-                                                pLabel.Dispatcher.Invoke(() => pLabel.Content = prgbar.Value + " / " + labelstring + " - Time Left: " + new TimeSpan(0, 0, Convert.ToInt32(Math.Round(((timespent.TotalSeconds / prgbar.Value) * (Int32.Parse(labelstring) - prgbar.Value)), MidpointRounding.ToEven))).ToString(@"hh\:mm\:ss"), DispatcherPriority.Background);
-                                                return;
-                                            }
-                                        }
-
-                                        try
-                                        {
-                                            Directory.CreateDirectory(output_dir);
-                                        }
-                                        catch
-                                        {
-                                            MessageBox.Show(@"Failed to create folder!");
-                                            return;
-                                        }
-                                        run_waifu2x(input_image, output_final, mag_mode_local, mode_local);
-                                        timespent = DateTime.Now - starttime;
-                                        if (Cancel == false)
-                                        {
-                                            prgbar.Dispatcher.Invoke(() => prgbar.Value += 1, DispatcherPriority.Background);
-                                            pLabel.Dispatcher.Invoke(() => pLabel.Content = prgbar.Value + " / " + labelstring + " - Time Left: " + new TimeSpan(0, 0, Convert.ToInt32(Math.Round(((timespent.TotalSeconds / prgbar.Value) * (Int32.Parse(labelstring) - prgbar.Value)), MidpointRounding.ToEven))).ToString(@"hh\:mm\:ss"), DispatcherPriority.Background);
-                                        }
-                                    }
-                                }
-
-                                finally
-                                {
-                                    concurrencySemaphore.Release();
-                                }
-                            });
-                        }
-                    }
-                }
-                tasks.Add(file_t);
-                tasks.Add(directory_t);
-                Task.WaitAll(tasks.ToArray());
+                // Upscaler and ImageMagick have both exited before their temporary images are removed.
+                foreach (string file in Directory.EnumerateFiles(temp))
+                    File.Delete(file);
+                Directory.Delete(temp);
             }
         }
 
-        private void run_waifu2x(string input_image, string output_final, string mag_mode_local, string mode_local)
+        private bool RunUpscaler(Process process, string temporaryPrefix, string input_image, string output_final,
+            string mag_mode_local, string mode_local)
         {
             string others_param = String.Join(" ",
                 param_model2,
@@ -654,14 +528,13 @@ namespace waifu2x_ncnn_vulkan_gui
                 param_tta,
                 param_gpu_id);
 
-            Process process = new Process();
             ProcessStartInfo startInfo = new ProcessStartInfo();
             startInfo.UseShellExecute = false;
             startInfo.CreateNoWindow = true;
             startInfo.RedirectStandardError = true;
             startInfo.RedirectStandardOutput = true;
             startInfo.FileName = System.Environment.GetEnvironmentVariable("ComSpec");
-            startInfo.WorkingDirectory = System.AppDomain.CurrentDomain.BaseDirectory;
+            startInfo.WorkingDirectory = App.EnginesDirectory;
 
             string noise_level_temp = null;
             string noise_level_temp2 = null;
@@ -674,8 +547,6 @@ namespace waifu2x_ncnn_vulkan_gui
             string input_alpha_temp = null;
             for (int retryCount = 0; retryCount <= 5; retryCount++)
             {
-                Guid g = System.Guid.NewGuid();
-                string random32 = (g.ToString("N").Substring(0, 32));
                 if (binary_type.ToString() == "waifu2x" || binary_type.ToString() == "realcugan")
                 {
                     noise_level_temp2 = "-n -1";
@@ -757,7 +628,7 @@ namespace waifu2x_ncnn_vulkan_gui
                             if (output_width_local <= Image_Width * scale_ratio_local) break;
                             if (output_height_local <= Image_Height * scale_ratio_local) break;
                             scale_ratio_local = scale_ratio_local * 2;
-                            if (Cancel == true) return;
+                            if (Cancel) return false;
                         }
                     }
                     else
@@ -766,13 +637,13 @@ namespace waifu2x_ncnn_vulkan_gui
                         {
                             if (output_width_local <= Image_Width * scale_ratio_local) break;
                             scale_ratio_local = scale_ratio_local * 2;
-                            if (Cancel == true) return;
+                            if (Cancel) return false;
                         }
                         while (true)
                         {
                             if (output_height_local <= Image_Height * scale_ratio_local) break;
                             scale_ratio_local = scale_ratio_local * 2;
-                            if (Cancel == true) return;
+                            if (Cancel) return false;
                         }
                     }
                 }
@@ -862,14 +733,14 @@ namespace waifu2x_ncnn_vulkan_gui
                 writer_debug.WriteLine("output_height_local " + output_height_local.ToString());
                 writer_debug.WriteLine("binary_type " + binary_type.ToString());
                 writer_debug.Close();
-                
+
                 */
 
                 if (AlphaHas == true)
                 {
                     startInfo.Arguments =
-                       "/C .\\ImageMagick\\magick.exe convert \"" + input_image + "\" -channel RGB -separate -combine png24:\"" + System.IO.Path.GetTempPath() + random32 + "-RGB" + r2 + "x.png" + "\" && " +
-                          ".\\ImageMagick\\magick.exe convert \"" + input_image + "\" -channel matte -separate +matte png24:\"" + System.IO.Path.GetTempPath() + random32 + "-Alpha" + r2 + "x.png" + "\""
+                       "/C .\\ImageMagick\\magick.exe convert \"" + input_image + "\" -channel RGB -separate -combine png24:\"" + temporaryPrefix + "-RGB" + r2 + "x.png" + "\" && " +
+                          ".\\ImageMagick\\magick.exe convert \"" + input_image + "\" -channel matte -separate +matte png24:\"" + temporaryPrefix + "-Alpha" + r2 + "x.png" + "\""
                     ;
                     process.StartInfo = startInfo;
                     process.Start();
@@ -877,13 +748,13 @@ namespace waifu2x_ncnn_vulkan_gui
                 }
                 for (; run_times <= 10; run_times = run_times + 1)
                 {
-                    if (Cancel == true) return;
-                    output_temp = System.IO.Path.GetTempPath() + random32 + "-" + r + "x.png";
-                    output_rgb_temp = System.IO.Path.GetTempPath() + random32 + "-RGB" + r + "x.png";
-                    output_alpha_temp = System.IO.Path.GetTempPath() + random32 + "-Alpha" + r + "x.png";
-                    input_temp = System.IO.Path.GetTempPath() + random32 + "-" + r2 + "x.png";
-                    input_rgb_temp = System.IO.Path.GetTempPath() + random32 + "-RGB" + r2 + "x.png";
-                    input_alpha_temp = System.IO.Path.GetTempPath() + random32 + "-Alpha" + r2 + "x.png";
+                    if (Cancel) return false;
+                    output_temp = temporaryPrefix + "-" + r + "x.png";
+                    output_rgb_temp = temporaryPrefix + "-RGB" + r + "x.png";
+                    output_alpha_temp = temporaryPrefix + "-Alpha" + r + "x.png";
+                    input_temp = temporaryPrefix + "-" + r2 + "x.png";
+                    input_rgb_temp = temporaryPrefix + "-RGB" + r2 + "x.png";
+                    input_alpha_temp = temporaryPrefix + "-Alpha" + r2 + "x.png";
                     if (run_times == 1)
                     {
                         if (AlphaHas == true)
@@ -920,12 +791,15 @@ namespace waifu2x_ncnn_vulkan_gui
 
                     process.StartInfo = startInfo;
                     process.Start();
-                    string stdout = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+                    var standardOutput = process.StandardOutput.ReadToEndAsync();
+                    var standardError = process.StandardError.ReadToEndAsync();
                     process.WaitForExit();
+                    string stdout = standardOutput.GetAwaiter().GetResult() + standardError.GetAwaiter().GetResult();
+                    if (Cancel)
+                        return false;
                     if (process.ExitCode != 0) if (Cancel == false)
                         {
                             System.Media.SystemSounds.Beep.Play();
-                            CLIOutput.Dispatcher.Invoke(() => CLIOutput.Focus(), DispatcherPriority.Background);
                             CLIOutput.Dispatcher.Invoke(() => this.CLIOutput.AppendText("Error: The process failed and will be retried.\ncmd.exe " + startInfo.Arguments + "\n" + stdout + "\n"), DispatcherPriority.Background);
                             CLIOutput.Dispatcher.Invoke(() => CLIOutput.Select(CLIOutput.Text.Length, 0), DispatcherPriority.Background);
                         }
@@ -986,7 +860,7 @@ namespace waifu2x_ncnn_vulkan_gui
                 }
                 else
                 {
-                    if (Cancel == true) return;
+                    if (Cancel) return false;
                     if (param_outformat.ToString() == "png" && Magick_resize_option.Trim() == "")
                     {
                         try
@@ -1015,13 +889,12 @@ namespace waifu2x_ncnn_vulkan_gui
                     if (retryCount == 5)
                     {
                         System.Media.SystemSounds.Beep.Play();
-                        CLIOutput.Dispatcher.Invoke(() => CLIOutput.Focus(), DispatcherPriority.Background);
                         CLIOutput.Dispatcher.Invoke(() => this.CLIOutput.AppendText("Error: Output file could not be found.\ninput " + input_image + "\noutput " + output_final + "\n\n"), DispatcherPriority.Background);
                         CLIOutput.Dispatcher.Invoke(() => CLIOutput.Select(CLIOutput.Text.Length, 0), DispatcherPriority.Background);
                         try
                         {
                             Encoding enc = Encoding.UTF8;
-                            StreamWriter writer = new StreamWriter("error_log.txt", true, enc);
+                            StreamWriter writer = new StreamWriter(Path.Combine(App.ResourcesDirectory, "error_log.txt"), true, enc);
                             writer.WriteLine(System.DateTime.Now.ToString());
                             writer.WriteLine("Error: Output file could not be found.");
                             writer.WriteLine("input  " + input_image);
@@ -1034,10 +907,12 @@ namespace waifu2x_ncnn_vulkan_gui
                 }
                 else
                 {
-                    break;
+                    return true;
                 }
             }
+            return false;
         }
+
         public void Errormessage(string x)
         {
             System.Media.SystemSounds.Beep.Play();
@@ -1047,73 +922,84 @@ namespace waifu2x_ncnn_vulkan_gui
             return;
         }
 
+        private const string PngFormatTag = "0";
+        private const int PngQuality = 100;
+        private string editableQualityText;
+        private bool qualityLockedForPng;
+
+        private bool IsPngOutput => (txtOutExt.SelectedItem as ComboBoxItem)?.Tag as string == PngFormatTag;
+
+        private void OnOutputFormatChanged(object sender, SelectionChangedEventArgs e)
+        {
+            string format = ChangedOption(e);
+            if (editableQualityText != null && format != null)
+                UpdateQualitySelection(format == PngFormatTag);
+        }
+
+        private void UpdateQualitySelection(bool isPng)
+        {
+            if (isPng == qualityLockedForPng)
+                return;
+
+            if (isPng)
+            {
+                int quality;
+                if (TryReadOutputQuality(out quality))
+                    editableQualityText = quality.ToString(CultureInfo.InvariantCulture);
+                qualityPicker.Text = PngQuality.ToString(CultureInfo.InvariantCulture);
+            }
+            else
+                qualityPicker.Text = editableQualityText;
+
+            qualityLockedForPng = isPng;
+            qualityPicker.IsEnabled = !isPng;
+            string help = isPng ? "Batch_PngQualityFixed" : "Batch_QualityHelp";
+            qualityPicker.SetResourceReference(FrameworkElement.ToolTipProperty, help);
+            qualityPicker.SetResourceReference(System.Windows.Automation.AutomationProperties.HelpTextProperty, help);
+        }
+
+        private bool TryReadOutputQuality(out int quality)
+        {
+            return TryParseOutputQuality(qualityPicker.Text, out quality);
+        }
+
+        private static bool TryParseOutputQuality(string text, out int quality)
+        {
+            return int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out quality)
+                && quality >= 0 && quality <= 100;
+        }
+
         async private void OnRun(object sender, RoutedEventArgs e)
         {
             Cancel = false;
-            binary_path.Clear();
-            binary_type.Clear();
-            if (param_model.ToString().Replace("-m ", "") == "models-DF2K" || param_model.ToString().Replace("-m ", "") == "models-DF2K_JPEG")
+            string engine = SelectedEngine();
+            string engineType = engine.Substring(0, engine.IndexOf('-'));
+            string executable = engine + (engineType == "waifu2x" && checkPrecision_fp32.IsChecked == true ? "-fp32" : "") + ".exe";
+            string relativeBinary = Path.Combine(engine, executable);
+            string missing = !File.Exists(Path.Combine(App.EnginesDirectory, relativeBinary))
+                ? relativeBinary
+                : !File.Exists(Path.Combine(App.EnginesDirectory, "ImageMagick", "magick.exe"))
+                    ? Path.Combine("ImageMagick", "magick.exe") : null;
+            if (missing != null)
             {
-                if (!File.Exists("realsr-ncnn-vulkan\\realsr-ncnn-vulkan.exe"))
-                {
-                    MessageBox.Show(@"realsr-ncnn-vulkan\\realsr-ncnn-vulkan.exe is missing!");
-                    return;
-                }
-                binary_path.Append(".\\realsr-ncnn-vulkan\\realsr-ncnn-vulkan.exe ");
-                binary_type.Append("realsr");
+                MessageBox.Show(string.Format(Ui("MissingComponent"), missing));
+                return;
             }
-            else if (param_model.ToString().Replace("-n ", "") == "realesrgan-x4plus" || param_model.ToString().Replace("-n ", "") == "realesrnet-x4plus" || param_model.ToString().Replace("-n ", "") == "realesrgan-x4plus-anime" || param_model.ToString().Replace("-n ", "") == "realesr-animevideov3")
-            {
-                if (!File.Exists("realesrgan-ncnn-vulkan\\realesrgan-ncnn-vulkan.exe"))
-                {
-                    MessageBox.Show(@"realesrgan-ncnn-vulkan\\realesrgan-ncnn-vulkan.exe is missing!");
-                    return;
-                }
-                binary_path.Append(".\\realesrgan-ncnn-vulkan\\realesrgan-ncnn-vulkan.exe ");
-                binary_type.Append("realesrgan");
-            }
-            else if (param_model.ToString().Replace("-m ", "") == "models-se" || param_model.ToString().Replace("-m ", "") == "models-pro")
-            {
-                if (!File.Exists("realcugan-ncnn-vulkan\\realcugan-ncnn-vulkan.exe"))
-                {
-                    MessageBox.Show(@"realcugan-ncnn-vulkan\\realcugan-ncnn-vulkan.exe is missing!");
-                    return;
-                }
-                binary_path.Append(".\\realcugan-ncnn-vulkan\\realcugan-ncnn-vulkan.exe ");
-                binary_type.Append("realcugan");
-            }
-            else
-            {
-                binary_type.Append("waifu2x");
-                if (checkPrecision_fp32.IsChecked == true)
-                {
-                    if (!File.Exists("waifu2x-ncnn-vulkan\\waifu2x-ncnn-vulkan-fp32.exe"))
-                    {
-                        MessageBox.Show(@"waifu2x-ncnn-vulkan\\waifu2x-ncnn-vulkan-fp32.exe is missing!");
-                        return;
-                    }
-                    binary_path.Append(".\\waifu2x-ncnn-vulkan\\waifu2x-ncnn-vulkan-fp32.exe ");
-                }
-                else
-                {
-                    if (!File.Exists("waifu2x-ncnn-vulkan\\waifu2x-ncnn-vulkan.exe"))
-                    {
-                        MessageBox.Show(@"waifu2x-ncnn-vulkan\\waifu2x-ncnn-vulkan.exe is missing!");
-                        return;
-                    }
-                    binary_path.Append(".\\waifu2x-ncnn-vulkan\\waifu2x-ncnn-vulkan.exe ");
-                }
-            }
+            binary_path.Clear().Append(Path.Combine(".", relativeBinary)).Append(' ');
+            binary_type.Clear().Append(engineType);
 
-            if (!File.Exists("ImageMagick\\Magick.exe"))
+            if (images.Count == 0)
             {
-                MessageBox.Show(@"ImageMagick is missing!");
+                MessageBox.Show(Ui("NoImages"));
                 return;
             }
 
-            if (param_src == null)
+            int outputQuality = PngQuality;
+            if (!IsPngOutput && !TryReadOutputQuality(out outputQuality))
             {
-                MessageBox.Show(@"source images is not found!");
+                MessageBox.Show(this, Ui("InvalidQuality"));
+                jobConfigurationTab.IsSelected = true;
+                await Dispatcher.InvokeAsync(new Action(() => qualityPicker.Focus()), DispatcherPriority.Input);
                 return;
             }
 
@@ -1125,7 +1011,7 @@ namespace waifu2x_ncnn_vulkan_gui
                     }
                     catch
                     {
-                        MessageBox.Show(@"Failed to create folder!");
+                        MessageBox.Show(Ui("CannotCreateOutput"));
                         return;
                     }
                 }
@@ -1139,71 +1025,53 @@ namespace waifu2x_ncnn_vulkan_gui
                 param_tta.Append("-x");
             }
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-                txtGPU_ID.Text,
-                @"^(\d+)$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
+            string gpuId = SelectedGpuId();
+            if (gpuId.Length != 0 && !Regex.IsMatch(gpuId, @"^\d+$"))
             {
-                param_gpu_id.Clear();
-                param_gpu_id.Append("-g ");
-                param_gpu_id.Append(txtGPU_ID.Text);
+                MessageBox.Show(Ui("InvalidGPU"));
+                return;
             }
-            else
-            {
-                param_gpu_id.Clear();
-            }
+            param_gpu_id.Clear();
+            if (gpuId.Length != 0)
+                param_gpu_id.Append("-g ").Append(gpuId);
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-                txtBlocksize.Text,
-                @"^(\d+)$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
+            param_block.Clear();
+            if (!string.IsNullOrWhiteSpace(txtBlocksize.Text))
             {
-                if (int.Parse(txtBlocksize.Text) % 4 != 0)
+                int blockSize;
+                if (!int.TryParse(txtBlocksize.Text, out blockSize) ||
+                    (blockSize != 0 && (blockSize < 32 || blockSize % 4 != 0)))
                 {
-                    MessageBox.Show(@"Block size must be a multiple of 4");
+                    MessageBox.Show(Ui("InvalidBlock"));
                     return;
                 }
-                else
-                {
-                    param_block.Clear();
-                    param_block.Append("-t ");
-                    param_block.Append(txtBlocksize.Text);
-                }
-            }
-            else
-            {
-                param_block.Clear();
+                param_block.Append("-t ").Append(blockSize.ToString(CultureInfo.InvariantCulture));
             }
 
             param_outformat.Clear();
             param_outformat.Append(txtOutExt.Text);
 
             param_output_quality.Clear();
-            if (!System.Text.RegularExpressions.Regex.IsMatch(
-                txtOutQuality.Text,
-                @"^(\d+)$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
-            {
-                txtOutQuality.Text = "100";
-            }
+            string qualityArgument = outputQuality.ToString(CultureInfo.InvariantCulture);
             if (param_outformat.ToString() == "webp")
             {
-                if (txtOutQuality.Text == "100")
+                if (outputQuality == 100)
                 {
                     param_output_quality.Append("-define webp:lossless=true");
                 }
                 else
                 {
-                    param_output_quality.Append("-quality " + txtOutQuality.Text);
+                    param_output_quality.Append("-quality ").Append(qualityArgument);
                 }
             }
             else if (param_outformat.ToString() == "jpg")
             {
-                param_output_quality.Append("( +clone -alpha opaque -fill white -colorize 100% ) +swap -geometry +0+0 -compose Over -composite -alpha off -quality " + txtOutQuality.Text);
+                param_output_quality.Append("( +clone -alpha opaque -fill white -colorize 100% ) +swap -geometry +0+0 -compose Over -composite -alpha off -quality ")
+                    .Append(qualityArgument);
             }
             else
             {
-                param_output_quality.Append("-quality " + txtOutQuality.Text);
+                param_output_quality.Append("-quality ").Append(qualityArgument);
             }
 
             /*
@@ -1217,21 +1085,15 @@ namespace waifu2x_ncnn_vulkan_gui
             param_mode2.Append(param_mode.ToString());
             if (param_mode2.ToString() == "noise") if (param_model.ToString().Replace("-m ", "") != "models-cunet")
                 {
-                    MessageBox.Show("\"Denoise only\" is available only for CUnet models.");
+                    MessageBox.Show(Ui("DenoiseOnlyCunet"));
                     return;
                 }
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-                txtThread.Text,
-                 @"^(\d+)$",
-               System.Text.RegularExpressions.RegexOptions.ECMAScript))
+            int workers;
+            if (!int.TryParse(txtThread.Text, out workers) || workers < 1)
             {
-                param_thread.Clear();
-                param_thread.Append(txtThread.Text);
-            }
-            else
-            {
-                param_thread.Clear();
+                MessageBox.Show(Ui("InvalidWorkers"));
+                return;
             }
 
             param_model2.Clear();
@@ -1251,16 +1113,12 @@ namespace waifu2x_ncnn_vulkan_gui
                 param_denoise2.Append("-1");
             }
 
-            if (System.Text.RegularExpressions.Regex.IsMatch(
-                txtScale_ratio.Text,
-                @"^(\d+(\.\d+)?)$",
-                System.Text.RegularExpressions.RegexOptions.ECMAScript))
+            scale_ratio_public = 2;
+            if (param_mode2.ToString() != "noise" && param_mag_mode.ToString() == "Scale_ratio_mode" &&
+                (!float.TryParse(txtScale_ratio.Text.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out scale_ratio_public) || scale_ratio_public < 1 || float.IsInfinity(scale_ratio_public)))
             {
-                scale_ratio_public = float.Parse(txtScale_ratio.Text);
-            }
-            else
-            {
-                MessageBox.Show("Scale_ratio must be a number.");
+                MessageBox.Show(Ui("InvalidScale"));
                 return;
             }
 
@@ -1289,7 +1147,7 @@ namespace waifu2x_ncnn_vulkan_gui
                     }
                     else
                     {
-                        MessageBox.Show("Width must be a number.");
+                        MessageBox.Show(Ui("InvalidWidth"));
                         return;
                     }
 
@@ -1302,7 +1160,7 @@ namespace waifu2x_ncnn_vulkan_gui
                     }
                     else
                     {
-                        MessageBox.Show("Height must be a number.");
+                        MessageBox.Show(Ui("InvalidHeight"));
                         return;
                     }
 
@@ -1317,12 +1175,9 @@ namespace waifu2x_ncnn_vulkan_gui
                     }
                     else
                     {
-                        MessageBox.Show("Width and Height must be a number.\n\nexample: 1920x1080");
+                        MessageBox.Show(Ui("InvalidDimensions"));
                         return;
                     }
-
-            this.btnRun.IsEnabled = false;
-            this.btnAbort.IsEnabled = true;
 
             param_dst.Clear();
             param_dst.Append(this.txtDstPath.Text);
@@ -1412,54 +1267,8 @@ namespace waifu2x_ncnn_vulkan_gui
             if (param_mode2.ToString() == "noise")
             { scale_ratio_public = 1; }
 
-            FileCount = 0;
-            var reg = new Regex(@".+\.(jpe?g|png|bmp|gif|tiff?|webp)$", RegexOptions.IgnoreCase);
-            foreach (var dropfile in param_src)
-            {
-                if (File.Exists(dropfile))
-                {
-                    FileCount += 1;
-                }
-                if (Directory.Exists(dropfile))
-                {
-                    await Task.Run(() =>
-                    {
-                        var Directoryfiles = Directory.GetFiles((dropfile), "*", SearchOption.AllDirectories).Where(f => reg.IsMatch(f)).ToArray();
-                        foreach (var Directoryimage in Directoryfiles)
-                        {
-                            FileCount += 1;
-                        }
-                    });
-                }
-            }
-
-            prgbar.Maximum = FileCount;
-            prgbar.Value = 0;
-            this.CLIOutput.Clear();
-
-            await Task.Run(() => tasks_waifu2x(int.Parse(param_thread.ToString()), FileCount, param_mag_mode.ToString(), param_mode2.ToString()));
-            TimeSpan Processing_time;
-            Processing_time = DateTime.Now - starttimea;
-            while (true)
-            {
-                await Task.Delay(100);
-                if (prgbar.Value == FileCount)
-                {
-                    pLabel.Dispatcher.Invoke(() => pLabel.Content = "Processing time: " + (Processing_time).ToString(@"hh\:mm\:ss\.fff"), DispatcherPriority.Background);
-                    break;
-                }
-                if (Cancel == true)
-                {
-                    pLabel.Dispatcher.Invoke(() => pLabel.Content = "has cancelled", DispatcherPriority.Background);
-                    break;
-                }
-            }
-            prgbar.Value = 0;
-            this.btnRun.IsEnabled = true;
-            this.btnAbort.IsEnabled = false;
-
-            if (checkSoundBeep.IsChecked == true)
-            { System.Media.SystemSounds.Beep.Play(); }
+            ShowBatchGpu(gpuId);
+            await RunBatch(workers);
         }
 
 

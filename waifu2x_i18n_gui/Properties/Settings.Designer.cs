@@ -274,5 +274,19 @@ namespace waifu2x_ncnn_vulkan_gui.Properties {
                 this["mag_mode"] = value;
             }
         }
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("auto")]
+        public string ui_language {
+            get { return (string)this["ui_language"]; }
+            set { this["ui_language"] = value; }
+        }
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("light")]
+        public string ui_theme {
+            get { return (string)this["ui_theme"]; }
+            set { this["ui_theme"] = value; }
+        }
     }
 }

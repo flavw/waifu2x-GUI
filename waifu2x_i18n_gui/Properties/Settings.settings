@@ -65,5 +65,11 @@
     <Setting Name="mag_mode" Type="System.String" Scope="User">
       <Value Profile="(Default)">Scale_ratio_mode</Value>
     </Setting>
+    <Setting Name="ui_language" Type="System.String" Scope="User">
+      <Value Profile="(Default)">auto</Value>
+    </Setting>
+    <Setting Name="ui_theme" Type="System.String" Scope="User">
+      <Value Profile="(Default)">light</Value>
+    </Setting>
   </Settings>
 </SettingsFile>

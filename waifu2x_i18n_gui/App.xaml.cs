@@ -1,89 +1,130 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Windows;
+using UserSettings = waifu2x_ncnn_vulkan_gui.Properties.Settings;
 
 namespace waifu2x_ncnn_vulkan_gui
 {
-    /// <summary>
-    /// Interaction logic for App.xaml
-    /// </summary>
-    /// 
-
     public partial class App : Application
     {
-        public static String directory;
-        public static App Instance;
+        public const string AutomaticLanguage = "auto";
+        private const string FallbackLanguage = "en-US";
+        public static string ResourcesDirectory { get; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "resources");
+        public static string LanguagesDirectory { get; } = Path.Combine(ResourcesDirectory, "languages");
+        public static string EnginesDirectory { get; } = Path.Combine(ResourcesDirectory, "engines");
+        public static App Instance { get; private set; }
         public event EventHandler LangChangedEvent;
+        public event EventHandler ThemeChanged;
 
-        #region Constructor
+        public IReadOnlyList<CultureInfo> AvailableLanguages { get; }
+        public CultureInfo WindowsDisplayLanguage { get; }
+        public string EffectiveLanguage { get; private set; }
+        private ResourceDictionary activeTranslation;
+        private ResourceDictionary darkTheme;
+        public bool DarkThemeActive => darkTheme != null;
+
         public App()
         {
             Instance = this;
-            directory = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
-            SetLangResDictionary(GetLangFilePath(CultureInfo.CurrentCulture.Name));
-
+            WindowsDisplayLanguage = CultureInfo.CurrentUICulture;
+            AvailableLanguages = LoadAvailableLanguages().OrderBy(culture => culture.NativeName, StringComparer.CurrentCulture).ToArray();
+            string fallback = LanguageFile(FallbackLanguage);
+            if (File.Exists(fallback))
+                Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri(fallback) });
+            SwitchLanguage(UserSettings.Default.ui_language);
+            ApplyTheme();
+            SystemParameters.StaticPropertyChanged += OnSystemAppearanceChanged;
+            Exit += (_, __) => SystemParameters.StaticPropertyChanged -= OnSystemAppearanceChanged;
         }
-        #endregion
 
-        public void SwitchLanguage(string langcode)
+        private void OnSystemAppearanceChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (CultureInfo.CurrentCulture.Name.Equals(langcode))
-            {
+            if (e.PropertyName == nameof(SystemParameters.HighContrast))
+                Dispatcher.BeginInvoke(new Action(ApplyTheme));
+        }
+
+        public void ApplyTheme()
+        {
+            bool useDark = UserSettings.Default.ui_theme == "dark" && !SystemParameters.HighContrast;
+            if (useDark == DarkThemeActive)
                 return;
-            }
-            var ci = new CultureInfo(langcode);
-            Thread.CurrentThread.CurrentCulture = ci;
-            Thread.CurrentThread.CurrentUICulture = ci;
-            SetLangResDictionary(GetLangFilePath(langcode));
-            if (LangChangedEvent != null)
+            if (useDark)
             {
-                LangChangedEvent(this, new EventArgs());
+                darkTheme = new ResourceDictionary { Source = new Uri("/waifu2x;component/DarkTheme.xaml", UriKind.Relative) };
+                darkTheme[SystemColors.ControlBrushKey] = darkTheme["Canvas"];
+                darkTheme[SystemColors.ControlDarkBrushKey] = darkTheme["Divider"];
+                darkTheme[SystemColors.WindowBrushKey] = darkTheme["Panel"];
+                darkTheme[SystemColors.WindowTextBrushKey] = darkTheme["Text"];
+                darkTheme[SystemColors.ControlTextBrushKey] = darkTheme["Text"];
+                darkTheme[SystemColors.GrayTextBrushKey] = darkTheme["DisabledText"];
+                darkTheme[SystemColors.HighlightBrushKey] = darkTheme["Selected"];
+                darkTheme[SystemColors.HighlightTextBrushKey] = darkTheme["Text"];
+                darkTheme[SystemColors.HotTrackBrushKey] = darkTheme["Accent"];
+                Resources.MergedDictionaries.Add(darkTheme);
+            }
+            else
+            {
+                Resources.MergedDictionaries.Remove(darkTheme);
+                darkTheme = null;
+            }
+            ThemeChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private static IEnumerable<CultureInfo> LoadAvailableLanguages()
+        {
+            if (!Directory.Exists(LanguagesDirectory))
+                yield break;
+
+            foreach (string file in Directory.EnumerateFiles(LanguagesDirectory, "UILang.*.xaml"))
+            {
+                string code = Path.GetFileNameWithoutExtension(file).Substring("UILang.".Length);
+                CultureInfo culture;
+                try { culture = CultureInfo.GetCultureInfo(code); }
+                catch (CultureNotFoundException) { continue; }
+                yield return culture;
             }
         }
 
-        private string GetLangFilePath(string langCode)
+        public void SwitchLanguage(string choice)
         {
-            string xmlname = "UILang." + langCode + ".xaml";
-            var lang_fn = Path.Combine(directory, xmlname);
-            if (!File.Exists(lang_fn))
-            {
-                xmlname = "UILang.en-US.xaml";
-                lang_fn = Path.Combine(directory, xmlname);
-            }
-            return lang_fn;
+            var manual = AvailableLanguages.FirstOrDefault(culture => string.Equals(culture.Name, choice, StringComparison.OrdinalIgnoreCase));
+            string language = manual?.Name ?? ResolveDisplayLanguage(WindowsDisplayLanguage, AvailableLanguages);
+            if (EffectiveLanguage == language)
+                return;
+
+            ResourceDictionary translation = null;
+            if (language != FallbackLanguage)
+                translation = new ResourceDictionary { Source = new Uri(LanguageFile(language)) };
+            if (activeTranslation != null)
+                Resources.MergedDictionaries.Remove(activeTranslation);
+            if (translation != null)
+                Resources.MergedDictionaries.Add(translation);
+            activeTranslation = translation;
+            EffectiveLanguage = language;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            LangChangedEvent?.Invoke(this, EventArgs.Empty);
         }
 
-        private void SetLangResDictionary(string inFile)
+        private static string ResolveDisplayLanguage(CultureInfo windowsLanguage, IReadOnlyList<CultureInfo> languages)
         {
-            if (File.Exists(inFile))
+            for (CultureInfo requested = windowsLanguage; requested.Name.Length > 0; requested = requested.Parent)
             {
-                var langDict = new ResourceDictionary();
-                langDict.Source = new Uri(inFile);
-                int langDictId = -1;
-                for (int i = 0; i < Resources.MergedDictionaries.Count(); i++)
-                {
-                    var md = Resources.MergedDictionaries[i];
-                    if (md.Contains("ResourceDictionaryName"))
-                    {
-                        if (md["ResourceDictionaryName"].ToString().StartsWith("waifu2xui-"))
-                        {
-                            langDictId = i;
-                            break;
-                        }
-                    }
-                }
-                if (langDictId <= -1)
-                {
-                    Resources.MergedDictionaries.Add(langDict);
-                }
-                else
-                {
-                    Resources.MergedDictionaries[langDictId] = langDict;
-                }
+                var exact = languages.FirstOrDefault(culture => culture.Name == requested.Name);
+                if (exact != null)
+                    return exact.Name;
+                var sameLanguage = languages.FirstOrDefault(culture => culture.Parent.Name == requested.Name);
+                if (sameLanguage != null)
+                    return sameLanguage.Name;
             }
+            return FallbackLanguage;
+        }
+
+        private static string LanguageFile(string code)
+        {
+            return Path.Combine(LanguagesDirectory, "UILang." + code + ".xaml");
         }
     }
 }
